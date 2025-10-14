@@ -1,9 +1,13 @@
+---
 name: SonarCloud
-on:
+'on':
   push:
-    branches: ["**"]
+    branches:
+      - '**'
   pull_request:
-    branches: ["**"]
+    branches:
+      - '**'
+  workflow_dispatch:
 
 jobs:
   sonarcloud:
@@ -14,7 +18,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.13"
+          python-version: '3.13'
       - name: Install deps & run minimal tests (produce coverage.xml)
         run: |
           python -m pip install -U pip
