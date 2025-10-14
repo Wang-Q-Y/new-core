@@ -31,6 +31,6 @@ jobs:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
         with:
           args: >
-            -Dsonar.projectKey=wang-q-y_core-mirror
+            -Dsonar.projectKey=Wang-Q-Y_core-mirror
             -Dsonar.organization=wang-q-y
             -Dsonar.python.coverage.reportPaths=coverage.xml
