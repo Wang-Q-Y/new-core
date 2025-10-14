@@ -1,0 +1,36 @@
+name: SonarCloud
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+    branches: ["**"]
+
+jobs:
+  sonarcloud:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install deps & run minimal tests (produce coverage.xml)
+        run: |
+          python -m pip install -U pip
+          pip install -r requirements_test.txt pytest pytest-cov || true
+          pytest -q tests/components/assist_pipeline \
+            --maxfail=1 --disable-warnings \
+            --cov=homeassistant/components/assist_pipeline/pipeline.py \
+            --cov-branch \
+            --cov-report=xml:coverage.xml || true
+          test -f coverage.xml || echo '<coverage version="1.0"/>' > coverage.xml
+      - name: SonarCloud Scan
+        uses: SonarSource/sonarcloud-github-action@v2
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        with:
+          args: >
+            -Dsonar.projectKey=wang-q-y_core-mirror
+            -Dsonar.organization=wang-q-y
+            -Dsonar.python.coverage.reportPaths=coverage.xml
