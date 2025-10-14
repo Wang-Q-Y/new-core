@@ -1435,7 +1435,7 @@ class PipelineRun:
                 ),
             ) from err
 
-    async def text_to_speech(
+    def text_to_speech(
         self, tts_input: str, override_media_path: Path | None = None
     ) -> None:
         """Run text-to-speech portion of pipeline."""
@@ -1778,12 +1778,12 @@ class PipelineInput:
                     if current_stage == PipelineStage.TTS:
                         if all_targets_in_satellite_area:
                             # Use acknowledge media instead of full response
-                            await self.run.text_to_speech(
+                            self.run.text_to_speech(
                                 tts_input or "", override_media_path=ACKNOWLEDGE_PATH
                             )
                         else:
                             assert tts_input is not None
-                            await self.run.text_to_speech(tts_input)
+                            self.run.text_to_speech(tts_input)
 
         except PipelineError as err:
             self.run.process_event(
