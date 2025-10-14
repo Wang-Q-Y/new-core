@@ -51,7 +51,10 @@ COPY homeassistant/package_constraints.txt homeassistant/package_constraints.txt
 RUN python -V && which python && uv pip install -r requirements.txt
 
 COPY requirements_test.txt requirements_test_pre_commit.txt ./
-RUN UV_INDEX_STRATEGY=prefer-binary uv pip install --only-binary=:all: -r requirements_test.txt || uv pip install -v -r requirements_test.txt
+RUN UV_INDEX_STRATEGY=prefer-binary \
+    uv pip install --only-binary=:all: -r requirements_test.txt \
+  || uv pip install -v -r requirements_test.txt
+
 
 WORKDIR /workspaces
 
