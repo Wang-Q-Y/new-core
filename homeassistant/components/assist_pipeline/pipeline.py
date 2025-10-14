@@ -5,7 +5,7 @@ from __future__ import annotations
 import array
 import asyncio
 from collections import defaultdict, deque
-from collections.abc import AsyncGenerator, AsyncIterable, Callable
+from collections.abc import AsyncGenerator, AsyncIterable, Awaitable, Callable
 from dataclasses import asdict, dataclass, field
 from enum import StrEnum
 import logging
@@ -39,7 +39,7 @@ from homeassistant.helpers.collection import (
 )
 from homeassistant.helpers.singleton import singleton
 from homeassistant.helpers.storage import Store
-from homeassistant.helpers.typing import UNDEFINED, UndefinedType, VolDictType
+from homeassistant.helpers.typing import UNDEFINED, VolDictType
 from homeassistant.util import (
     dt as dt_util,
     language as language_util,
@@ -327,19 +327,7 @@ def async_get_pipelines(hass: HomeAssistant) -> list[Pipeline]:
 async def async_update_pipeline(
     hass: HomeAssistant,
     pipeline: Pipeline,
-    *,
-    conversation_engine: str | UndefinedType = UNDEFINED,
-    conversation_language: str | UndefinedType = UNDEFINED,
-    language: str | UndefinedType = UNDEFINED,
-    name: str | UndefinedType = UNDEFINED,
-    stt_engine: str | None | UndefinedType = UNDEFINED,
-    stt_language: str | None | UndefinedType = UNDEFINED,
-    tts_engine: str | None | UndefinedType = UNDEFINED,
-    tts_language: str | None | UndefinedType = UNDEFINED,
-    tts_voice: str | None | UndefinedType = UNDEFINED,
-    wake_word_entity: str | None | UndefinedType = UNDEFINED,
-    wake_word_id: str | None | UndefinedType = UNDEFINED,
-    prefer_local_intents: bool | UndefinedType = UNDEFINED,
+    **changes: Any,
 ) -> None:
     """Update a pipeline."""
     pipeline_data = hass.data[KEY_ASSIST_PIPELINE]
@@ -348,26 +336,24 @@ async def async_update_pipeline(
     updates.pop("id")
     # Refactor this once we bump to Python 3.12
     # and have https://peps.python.org/pep-0692/
-    updates.update(
-        {
-            key: val
-            for key, val in (
-                ("conversation_engine", conversation_engine),
-                ("conversation_language", conversation_language),
-                ("language", language),
-                ("name", name),
-                ("stt_engine", stt_engine),
-                ("stt_language", stt_language),
-                ("tts_engine", tts_engine),
-                ("tts_language", tts_language),
-                ("tts_voice", tts_voice),
-                ("wake_word_entity", wake_word_entity),
-                ("wake_word_id", wake_word_id),
-                ("prefer_local_intents", prefer_local_intents),
-            )
-            if val is not UNDEFINED
-        }
-    )
+    allowed_keys = {
+        "conversation_engine",
+        "conversation_language",
+        "language",
+        "name",
+        "stt_engine",
+        "stt_language",
+        "tts_engine",
+        "tts_language",
+        "tts_voice",
+        "wake_word_entity",
+        "wake_word_id",
+        "prefer_local_intents",
+    }
+    sanitized = {
+        k: v for k, v in changes.items() if (k in allowed_keys) and (v is not UNDEFINED)
+    }
+    updates.update(sanitized)
 
     await pipeline_data.pipeline_store.async_update_item(pipeline.id, updates)
 
@@ -695,7 +681,7 @@ class PipelineRun:
         pipeline_data = self.hass.data[KEY_ASSIST_PIPELINE]
         pipeline_data.pipeline_runs.remove_run(self)
 
-    async def prepare_wake_word_detection(self) -> None:
+    def prepare_wake_word_detection(self) -> None:
         """Prepare wake-word-detection."""
         entity_id = self.pipeline.wake_word_entity or wake_word.async_default_entity(
             self.hass
@@ -1838,7 +1824,7 @@ class PipelineInput:
             <= PIPELINE_STAGE_ORDER.index(PipelineStage.WAKE_WORD)
             <= end_stage_index
         ):
-            prepare_tasks.append(self.run.prepare_wake_word_detection())
+            self.run.prepare_wake_word_detection()
 
         if (
             start_stage_index
@@ -2059,7 +2045,10 @@ class PipelineRuns:
         """Initialize."""
         self._pipeline_runs: dict[str, dict[str, PipelineRun]] = defaultdict(dict)
         self._pipeline_store = pipeline_store
-        pipeline_store.async_add_listener(self._change_listener)
+        listener = cast(
+            Callable[[str, str, dict[str, Any]], Awaitable[None]], self._change_listener
+        )
+        pipeline_store.async_add_listener(listener)
 
     def add_run(self, pipeline_run: PipelineRun) -> None:
         """Add pipeline run."""
@@ -2071,7 +2060,7 @@ class PipelineRuns:
         pipeline_id = pipeline_run.pipeline.id
         self._pipeline_runs[pipeline_id].pop(pipeline_run.id)
 
-    def _change_listener(
+    async def _change_listener(
         self, change_type: str, item_id: str, change: dict
     ) -> None:
         """Handle pipeline store changes."""
@@ -2081,7 +2070,8 @@ class PipelineRuns:
             # Create a temporary list in case the list is modified while we iterate
             for pipeline_run in pipeline_runs.values():
                 pipeline_run.abort_wake_word_detection = True
-                
+        await asyncio.sleep(0)
+
 
 @dataclass(slots=True)
 class DeviceAudioQueue:
