@@ -1399,7 +1399,7 @@ class PipelineRun:
 
         return True
 
-    async def prepare_text_to_speech(self) -> None:
+    def prepare_text_to_speech(self) -> None:
         """Prepare text-to-speech."""
         # pipeline.tts_engine can't be None or this function is not called
         engine = cast(str, self.pipeline.tts_engine)
@@ -1860,7 +1860,7 @@ class PipelineInput:
             <= PIPELINE_STAGE_ORDER.index(PipelineStage.TTS)
             <= end_stage_index
         ):
-            prepare_tasks.append(self.run.prepare_text_to_speech())
+            self.run.prepare_text_to_speech()
 
         if prepare_tasks:
             await asyncio.gather(*prepare_tasks)
@@ -1979,9 +1979,7 @@ class PipelineStorageCollectionWebsocket(
         websocket_api.async_register_command(
             hass,
             f"{self.api_prefix}/set_preferred",
-            websocket_api.require_admin(
-                websocket_api.async_response(self.ws_set_preferred_item)
-            ),
+            websocket_api.require_admin(self.ws_set_preferred_item),
             websocket_api.BASE_COMMAND_MESSAGE_SCHEMA.extend(
                 {
                     vol.Required("type"): f"{self.api_prefix}/set_preferred",
@@ -2037,7 +2035,7 @@ class PipelineStorageCollectionWebsocket(
             },
         )
 
-    async def ws_set_preferred_item(
+    def ws_set_preferred_item(
         self,
         hass: HomeAssistant,
         connection: websocket_api.ActiveConnection,
@@ -2073,7 +2071,7 @@ class PipelineRuns:
         pipeline_id = pipeline_run.pipeline.id
         self._pipeline_runs[pipeline_id].pop(pipeline_run.id)
 
-    async def _change_listener(
+    def _change_listener(
         self, change_type: str, item_id: str, change: dict
     ) -> None:
         """Handle pipeline store changes."""
@@ -2081,9 +2079,9 @@ class PipelineRuns:
             return
         if pipeline_runs := self._pipeline_runs.get(item_id):
             # Create a temporary list in case the list is modified while we iterate
-            for pipeline_run in list(pipeline_runs.values()):
+            for pipeline_run in pipeline_runs.values():
                 pipeline_run.abort_wake_word_detection = True
-
+                
 
 @dataclass(slots=True)
 class DeviceAudioQueue:
