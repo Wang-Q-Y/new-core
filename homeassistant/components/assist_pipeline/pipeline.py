@@ -9,7 +9,6 @@ from collections.abc import AsyncGenerator, AsyncIterable, Awaitable, Callable
 from dataclasses import asdict, dataclass, field
 from enum import StrEnum
 import logging
-import math
 from pathlib import Path
 from queue import Empty, Queue
 from threading import Thread
@@ -545,7 +544,7 @@ class PipelineRun:
     start_stage: PipelineStage
     end_stage: PipelineStage
     event_callback: PipelineEventCallback
-    language: str | None = None
+    language: str = None  # type: ignore[assignment]
     runner_data: Any | None = None
     intent_agent: conversation.AgentInfo | None = None
     tts_audio_output: str | dict[str, Any] | None = None
@@ -872,7 +871,7 @@ class PipelineRun:
                         code="wake-word-timeout", message="Wake word was not detected"
                     )
 
-    def prepare_speech_to_text(self, metadata: stt.SpeechMetadata) -> None:
+    async def prepare_speech_to_text(self, metadata: stt.SpeechMetadata) -> None:
         """Prepare speech-to-text."""
         # pipeline.stt_engine can't be None or this function is not called
         stt_provider = stt.async_get_speech_to_text_engine(
@@ -887,9 +886,7 @@ class PipelineRun:
                 message=f"No speech-to-text provider for: {engine}",
             )
 
-        metadata.language = (
-            self.pipeline.stt_language or self.language or self.hass.config.language
-        )
+        metadata.language = self.pipeline.stt_language or self.language
 
         if not stt_provider.check_metadata(metadata):
             raise SpeechToTextError(
@@ -910,9 +907,10 @@ class PipelineRun:
         """Run speech-to-text portion of pipeline. Returns the spoken text."""
         # Create a background task to prepare the conversation agent
         if self.end_stage >= PipelineStage.INTENT and self.intent_agent:
-            lang: str = self.language or self.hass.config.language or "en"
             self.hass.async_create_background_task(
-                conversation.async_prepare_agent(self.hass, self.intent_agent.id, lang),
+                conversation.async_prepare_agent(
+                    self.hass, self.intent_agent.id, self.language
+                ),
                 f"prepare conversation agent {self.intent_agent.id}",
             )
 
@@ -1023,7 +1021,7 @@ class PipelineRun:
 
             yield chunk.audio
 
-    def prepare_recognize_intent(self, session: chat_session.ChatSession) -> None:
+    async def prepare_recognize_intent(self, session: chat_session.ChatSession) -> None:
         """Prepare recognizing an intent."""
         self._conversation_data = async_get_pipeline_conversation_data(
             self.hass, session
@@ -1342,47 +1340,31 @@ class PipelineRun:
         entity_registry = er.async_get(self.hass)
         device_registry = dr.async_get(self.hass)
 
-        area_id: str | None = None
+        def _area_id_from_device(dev_id: str | None) -> str | None:
+            if dev_id is None:
+                return None
+            dev = device_registry.async_get(dev_id)
+            return dev.area_id if dev else None
 
-        if (
-            satellite_id is not None
-            and (target_entity_entry := entity_registry.async_get(satellite_id))
-            is not None
-        ):
-            area_id = target_entity_entry.area_id
-            device_id = target_entity_entry.device_id
+        def _area_id_from_entity(ent_id: str | None) -> str | None:
+            if ent_id is None:
+                return None
+            ent = entity_registry.async_get(ent_id)
+            if not ent:
+                return None
+            if ent.area_id:
+                return ent.area_id
+            return _area_id_from_device(ent.device_id)
 
-        if area_id is None:
-            if device_id is None:
-                return False
-
-            device_entry = device_registry.async_get(device_id)
-            if device_entry is None:
-                return False
-
-            area_id = device_entry.area_id
-            if area_id is None:
-                return False
+        base_area_id = _area_id_from_entity(satellite_id) or _area_id_from_device(
+            device_id
+        )
+        if base_area_id is None:
+            return False
 
         for state in intent_response.matched_states:
-            target_entity_entry = entity_registry.async_get(state.entity_id)
-            if target_entity_entry is None:
-                return False
-
-            target_area_id = target_entity_entry.area_id
-            if target_area_id is None:
-                if target_entity_entry.device_id is None:
-                    return False
-
-                target_device_entry = device_registry.async_get(
-                    target_entity_entry.device_id
-                )
-                if target_device_entry is None:
-                    return False
-
-                target_area_id = target_device_entry.area_id
-
-            if target_area_id != area_id:
+            target_area_id = _area_id_from_entity(state.entity_id)
+            if target_area_id != base_area_id:
                 return False
 
         return True
@@ -1537,9 +1519,7 @@ class PipelineRun:
         """Apply volume transformation only (no VAD/audio enhancements) with optional chunking."""
         timestamp_ms = 0
         async for chunk in audio_stream:
-            if not math.isclose(
-                self.audio_settings.volume_multiplier, 1.0, rel_tol=1e-9
-            ):
+            if self.audio_settings.volume_multiplier != 1.0:
                 chunk = _multiply_volume(chunk, self.audio_settings.volume_multiplier)
 
             for sub_chunk in chunk_samples(
@@ -1560,9 +1540,7 @@ class PipelineRun:
 
         timestamp_ms = 0
         async for dirty_samples in audio_stream:
-            if not math.isclose(
-                self.audio_settings.volume_multiplier, 1.0, rel_tol=1e-9
-            ):
+            if self.audio_settings.volume_multiplier != 1.0:
                 # Static gain
                 dirty_samples = _multiply_volume(
                     dirty_samples, self.audio_settings.volume_multiplier
@@ -1823,7 +1801,7 @@ class PipelineInput:
         start_stage_index = PIPELINE_STAGE_ORDER.index(self.run.start_stage)
         end_stage_index = PIPELINE_STAGE_ORDER.index(self.run.end_stage)
 
-        prepare_tasks: list[Awaitable[Any]] = []
+        prepare_tasks = []
 
         if (
             start_stage_index
@@ -1838,14 +1816,14 @@ class PipelineInput:
             <= end_stage_index
         ):
             # self.stt_metadata can't be None or we'd raise above
-            self.run.prepare_speech_to_text(self.stt_metadata)  # type: ignore[arg-type]
+            prepare_tasks.append(self.run.prepare_speech_to_text(self.stt_metadata))  # type: ignore[arg-type]
 
         if (
             start_stage_index
             <= PIPELINE_STAGE_ORDER.index(PipelineStage.INTENT)
             <= end_stage_index
         ):
-            self.run.prepare_recognize_intent(self.session)
+            prepare_tasks.append(self.run.prepare_recognize_intent(self.session))
 
         if (
             start_stage_index
