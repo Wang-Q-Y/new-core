@@ -1890,13 +1890,12 @@ class PipelineStorageCollection(
 
     async def _async_load_data(self) -> SerializedPipelineStorageCollection | None:
         """Load the data."""
-        if not (data := await super()._async_load_data()):
+        data = await super()._async_load_data()
+        if not data:
             pipeline = await _async_create_default_pipeline(self.hass, self)
             self._preferred_item = pipeline.id
-            return data
-
+            return None
         self._preferred_item = data["preferred_item"]
-
         return data
 
     async def _process_create_data(self, data: dict) -> dict:
